@@ -3,10 +3,11 @@ import time
 import os
 import datetime
 import sys
+import hashlib
 
 # --- CONFIGURATION ---
 MAX_GAMES = 2
-OVERRIDE_PASSWORD = "focus"  # <--- SET YOUR EMERGENCY PASSWORD HERE
+OVERRIDE_PASSWORD = '20aa6e179b8af54dba88b01703c4884667360e535654ac373c713cbaf52e1e83'  # <--- SET YOUR EMERGENCY PASSWORD HERE (hex string of hashed password)
 GAME_PROCESS_NAME = "League of Legends.exe" 
 CLIENT_PROCESS_NAME = "LeagueClient.exe"
 
@@ -15,7 +16,43 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(SCRIPT_DIR, "lol_tracker.txt")
 UNLOCK_FILE = os.path.join(SCRIPT_DIR, "unlock.txt")
 STATUS_FILE = os.path.join(SCRIPT_DIR, "status.txt")
+SALT_FILE = os.path.join(SCRIPT_DIR, ".salt")  # Hidden file for salt storage
 # ---------------------
+
+def get_or_create_salt():
+    """Gets the salt from file, or creates a new one if it doesn't exist."""
+    if os.path.exists(SALT_FILE):
+        try:
+            with open(SALT_FILE, "rb") as f:
+                salt = f.read()
+                # Validate salt size (should be 16 bytes)
+                if len(salt) == 16:
+                    return salt
+                # If salt is wrong size, create a new one
+        except Exception as e:
+            # Log error but continue to create new salt
+            pass
+    
+    # Create new salt
+    salt = os.urandom(16)
+    try:
+        with open(SALT_FILE, "wb") as f:
+            f.write(salt)
+    except Exception as e:
+        # If we can't write salt file, still return the salt for this session
+        pass
+    return salt
+
+def hash_password(password):
+    """Hashes a password using PBKDF2-HMAC-SHA256."""
+    salt = get_or_create_salt()
+    password_hash = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        100_000,
+    )
+    return password_hash.hex()  # Convert to hex string for comparison
 
 def get_today_str():
     return datetime.date.today().isoformat()
@@ -103,7 +140,11 @@ def check_override(current_count):
             with open(UNLOCK_FILE, "r") as f:
                 password = f.read().strip()
             
-            if password == OVERRIDE_PASSWORD:
+            # Hash the provided password
+            password_hash = hash_password(password)
+            
+            # Compare with stored hash (both are hex strings now)
+            if password_hash == OVERRIDE_PASSWORD:
                 # Correct password: Delete file and reduce count by 1
                 try:
                     os.remove(UNLOCK_FILE)
