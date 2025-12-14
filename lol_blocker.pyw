@@ -3,7 +3,7 @@ import time
 import os
 import datetime
 import sys
-import hashlib
+from utils import hash_password, get_today_str, load_data, DATA_FILE
 
 # --- CONFIGURATION ---
 MAX_GAMES = 2
@@ -13,71 +13,19 @@ CLIENT_PROCESS_NAME = "LeagueClient.exe"
 
 # Path setup
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_FILE = os.path.join(SCRIPT_DIR, "lol_tracker.txt")
 UNLOCK_FILE = os.path.join(SCRIPT_DIR, "unlock.txt")
 STATUS_FILE = os.path.join(SCRIPT_DIR, "status.txt")
-SALT_FILE = os.path.join(SCRIPT_DIR, ".salt")  # Hidden file for salt storage
 # ---------------------
 
-def get_or_create_salt():
-    """Gets the salt from file, or creates a new one if it doesn't exist."""
-    if os.path.exists(SALT_FILE):
-        try:
-            with open(SALT_FILE, "rb") as f:
-                salt = f.read()
-                # Validate salt size (should be 16 bytes)
-                if len(salt) == 16:
-                    return salt
-                # If salt is wrong size, create a new one
-        except Exception as e:
-            # Log error but continue to create new salt
-            pass
-    
-    # Create new salt
-    salt = os.urandom(16)
-    try:
-        with open(SALT_FILE, "wb") as f:
-            f.write(salt)
-    except Exception as e:
-        # If we can't write salt file, still return the salt for this session
-        pass
-    return salt
+def get_time():
+    return datetime.datetime.now().hour
 
-def hash_password(password):
-    """Hashes a password using PBKDF2-HMAC-SHA256."""
-    salt = get_or_create_salt()
-    password_hash = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt,
-        100_000,
-    )
-    return password_hash.hex()  # Convert to hex string for comparison
-
-def get_today_str():
-    return datetime.date.today().isoformat()
-
-def load_data():
-    if not os.path.exists(DATA_FILE):
-        return 0
-    try:
-        with open(DATA_FILE, "r") as f:
-            content = f.read().strip().split(",")
-            saved_date = content[0]
-            saved_count = int(content[1])
-            if saved_date == get_today_str():
-                return saved_count
-            else:
-                return 0
-    except:
-        return 0
-
-def save_data(count, update_status=True):
+def save_data(count, update_status=True, playtime=None, start_time=None, end_time=None):
     try:
         with open(DATA_FILE, "w") as f:
             f.write(f"{get_today_str()},{count}")
-        if update_status:
-            update_status_file(count)
+        if update_status and playtime is not None and start_time is not None and end_time is not None:
+            update_status_file(count, playtime, start_time, end_time)
     except:
         pass
 
@@ -100,19 +48,28 @@ def close_notepad_and_reopen(file_path):
     except:
         pass
 
-def update_status_file(games_played):
+def update_status_file(games_played, playtime, start_time, end_time):
     """Updates the status file so users can check their remaining games."""
+
+    if not playtime:
+        status = "Inactive - You cannot play outside of playtime >:("
+    elif games_played >= MAX_GAMES:
+        status = "BLOCKED - Limit Reached :/"
+    else:
+        status = "Active - You can still play! ^_^"
+
     try:
         remaining = max(0, MAX_GAMES - games_played)
         status_text = f"""============================================================
-          LEAGUE OF LEGENDS GAME TRACKER - STATUS
+        LEAGUE OF LEGENDS GAME TRACKER
 ============================================================
 
 Date: {get_today_str()}
+Playtime: {start_time} - {end_time}
 Games Played Today: {games_played}/{MAX_GAMES}
 Games Remaining: {remaining}/{MAX_GAMES}
 
-Status: {"BLOCKED - Limit Reached!" if games_played >= MAX_GAMES else "Active - You can still play!"}
+Status: {status}
 
 ============================================================
 Last Updated: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
@@ -123,14 +80,25 @@ Last Updated: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
         close_notepad_and_reopen(STATUS_FILE)
     except:
         pass
+        
 
 def find_process(process_name):
-    for proc in psutil.process_iter(['name']):
+    """Find a running process by name, case-insensitive, ignoring dead/zombie entries."""
+    target = process_name.lower()
+    for proc in psutil.process_iter(['name', 'exe', 'status']):
         try:
-            if proc.info['name'] == process_name:
-                return proc
+            status = proc.info.get('status')
+            if status in (getattr(psutil, "STATUS_ZOMBIE", None), getattr(psutil, "STATUS_DEAD", None)):
+                continue
+
+            name = (proc.info.get('name') or "").lower()
+            exe_base = os.path.basename(proc.info.get('exe') or "").lower()
+
+            if target in (name, exe_base) or target in name or target in exe_base:
+                if proc.is_running():
+                    return proc
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            pass
+            continue
     return None
 
 def check_override(current_count):
@@ -152,7 +120,8 @@ def check_override(current_count):
                     pass
                 
                 new_count = max(0, current_count - 1)
-                save_data(new_count)
+                # Note: save_data called without playtime info here - will be updated on next loop iteration
+                save_data(new_count, update_status=False)
                 return new_count
         except:
             pass
@@ -179,9 +148,14 @@ def main():
     games_played = load_data()
     in_game = False
     current_date_str = get_today_str()
+    playtime = False
+    start_time = 20
+    end_time = 24
     
     # Initialize status file
-    update_status_file(games_played)
+    current_time = get_time()
+    playtime = current_time >= start_time and current_time <= end_time
+    update_status_file(games_played, playtime, start_time, end_time)
     
     print(f"Tracker active. Games played today: {games_played}/{MAX_GAMES}")
 
@@ -190,14 +164,19 @@ def main():
         if get_today_str() != current_date_str:
             games_played = 0
             current_date_str = get_today_str()
-            save_data(0)
+            current_time = get_time()
+            playtime = current_time >= start_time and current_time <= end_time
+            save_data(0, update_status=True, playtime=playtime, start_time=start_time, end_time=end_time)
             print("New day! Counter reset to 0.")
+        
+        current_time = get_time()
+        playtime = current_time >= start_time and current_time <= end_time
 
         # 2. Check for Emergency Override
         old_count = games_played
         games_played = check_override(games_played)
         if games_played < old_count:
-            update_status_file(games_played)
+            update_status_file(games_played, playtime, start_time, end_time)
             print(f"Override activated. Games played reduced to: {games_played}/{MAX_GAMES}")
 
         game_proc = find_process(GAME_PROCESS_NAME)
@@ -210,15 +189,18 @@ def main():
         elif not game_proc and in_game:
             in_game = False
             games_played += 1
-            save_data(games_played)
+            save_data(games_played, update_status=True, playtime=playtime, start_time=start_time, end_time=end_time)
             print(f"Game ended. Total games today: {games_played}/{MAX_GAMES}")
 
         # 4. Blocking Logic
-        if games_played >= MAX_GAMES:
+        if games_played >= MAX_GAMES or not playtime:
             if game_proc:
                 try:
                     game_proc.kill()
-                    print("Game limit reached! Closing game...")
+                    if games_played >= MAX_GAMES:
+                        print("Game limit reached! Closing game...")
+                    else:
+                        print("Outside playtime window! Closing game...")
                 except:
                     pass
             
@@ -226,7 +208,10 @@ def main():
             if client_proc:
                 try:
                     client_proc.kill()
-                    print("Game limit reached! Closing client...")
+                    if games_played >= MAX_GAMES:
+                        print("Game limit reached! Closing client...")
+                    else:
+                        print("Outside playtime window! Closing client...")
                 except:
                     pass
 

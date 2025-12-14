@@ -2,50 +2,8 @@
 Password Hash Generator for League Blocker
 Run this script to generate a password hash for OVERRIDE_PASSWORD
 """
-import hashlib
-import os
 import sys
-
-# Path setup (same as main script)
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SALT_FILE = os.path.join(SCRIPT_DIR, ".salt")
-
-def get_or_create_salt():
-    """Gets the salt from file, or creates a new one if it doesn't exist."""
-    if os.path.exists(SALT_FILE):
-        try:
-            with open(SALT_FILE, "rb") as f:
-                salt = f.read()
-                # Validate salt size (should be 16 bytes)
-                if len(salt) == 16:
-                    return salt
-                # If salt is wrong size, create a new one
-                print(f"Warning: Salt file exists but has wrong size ({len(salt)} bytes, expected 16). Creating new salt.")
-        except Exception as e:
-            # Log error but continue to create new salt
-            pass
-    
-    # Create new salt
-    salt = os.urandom(16)
-    try:
-        with open(SALT_FILE, "wb") as f:
-            f.write(salt)
-        print(f"Created new salt file: {SALT_FILE}")
-    except Exception as e:
-        print(f"Warning: Could not write salt file: {e}")
-        pass
-    return salt
-
-def hash_password(password):
-    """Hashes a password using PBKDF2-HMAC-SHA256."""
-    salt = get_or_create_salt()
-    password_hash = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        salt,
-        100_000,
-    )
-    return password_hash.hex()
+from utils import hash_password
 
 if __name__ == "__main__":
     print("=" * 60)
