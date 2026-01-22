@@ -3,6 +3,7 @@ import time
 import os
 import datetime
 import sys
+import subprocess
 from utils import hash_password, get_today_str, load_data, DATA_FILE
 
 # --- CONFIGURATION ---
@@ -44,9 +45,11 @@ def close_notepad_and_reopen(file_path):
         time.sleep(0.5)
         
         # Open the file in Notepad
-        os.startfile(file_path)
-    except:
-        pass
+        open_notepad = subprocess.Popen(['notepad.exe', file_path])
+
+    except Exception as e:
+        with open(os.path.join(SCRIPT_DIR, "debug_log.txt"), "a") as f:
+            f.write(f"{datetime.datetime.now()}: Error in close_notepad_and_reopen: {e}\n")
 
 def update_status_file(games_played, playtime, start_time, end_time):
     """Updates the status file so users can check their remaining games."""
@@ -149,7 +152,7 @@ def main():
     in_game = False
     current_date_str = get_today_str()
     playtime = False
-    start_time = 20
+    start_time = 12
     end_time = 24
     
     # Initialize status file
